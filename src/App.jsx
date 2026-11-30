@@ -16,6 +16,7 @@ import AdminMinistryIds from './pages/admin/MinistryIds'
 import AdminAnnouncements from './pages/admin/Announcements'
 import AdminImport from './pages/admin/Import'
 import AdminUsers from './pages/admin/AdminUsers'
+import AdminViewAs from './pages/admin/ViewAs'
 import RequireAuth from './components/RequireAuth'
 
 export default function App() {
@@ -92,6 +93,10 @@ export default function App() {
 
       <Route path="/admin/users" element={
         <RequireAuth role="admin"><AdminUsers /></RequireAuth>
+      } />
+
+      <Route path="/admin/view-as" element={
+        <RequireAuth role="admin"><AdminViewAs /></RequireAuth>
       } />
     </Routes>
   )
