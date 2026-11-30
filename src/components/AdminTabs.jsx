@@ -13,18 +13,19 @@ const TABS = [
   { to: '/admin/import', label: 'Import' },
   { to: '/admin/users', label: 'Admin Users' },
   { to: '/admin/announcements', label: 'Announcement' },
+  { to: '/admin/view-as', label: 'View As' },
 ]
 
 // Rendered as the first child inside each admin page's `max-w-6xl mx-auto
 // p-6` wrapper — every admin page shares that same width specifically so
-// this always has room for all 9 tabs without scrolling; don't put this
+// this always has room for all 10 tabs without scrolling; don't put this
 // inside a narrower wrapper again without rechecking that.
 //
 // Deliberately NOT overflow-x-auto: per the CSS Overflow spec, setting
 // overflow-x to anything but visible forces the other axis's *used* value
 // to auto too, even if overflow-y is explicitly set to visible — so it
 // silently created a vertical scrollbar on this box with nothing to
-// scroll to. Since every admin page is wide enough for all 8 tabs, there's
+// scroll to. Since every admin page is wide enough for all 10 tabs, there's
 // no horizontal overflow to defend against in the first place.
 export default function AdminTabs() {
   const { pathname } = useLocation()

@@ -392,3 +392,27 @@ export async function setProfileRole({ profileId, role }) {
   const { error } = await supabase.rpc('admin_set_role', { p_profile_id: profileId, p_role: role })
   if (error) throw error
 }
+
+// Admin-only, read-only "View As" — backs Admin -> View As (src/pages/admin/ViewAs.jsx).
+// Mirrors getPendingSkVerifications/getPendingApprovals/getPendingProvisioning/
+// getPendingRenewalApprovals (src/lib/approvals.js), substituting p_target_email
+// for the caller. There's no equivalent for approve/decline/confirm/deny — an
+// admin can see what the target would see, never act as them. See
+// supabase/pending/92_admin_view_as_action_center.sql.
+export async function getActionCenterFor(targetEmail) {
+  const [verifications, approvals, provisioning, renewals] = await Promise.all([
+    supabase.rpc('admin_pending_sk_verifications_for', { p_target_email: targetEmail }),
+    supabase.rpc('admin_pending_approvals_for', { p_target_email: targetEmail }),
+    supabase.rpc('admin_pending_provisioning_for', { p_target_email: targetEmail }),
+    supabase.rpc('admin_pending_renewal_approvals_for', { p_target_email: targetEmail }),
+  ])
+  for (const r of [verifications, approvals, provisioning, renewals]) {
+    if (r.error) throw r.error
+  }
+  return {
+    verifications: verifications.data,
+    approvals: approvals.data,
+    provisioning: provisioning.data,
+    renewals: renewals.data,
+  }
+}
