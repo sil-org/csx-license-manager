@@ -48,7 +48,7 @@ export default function AdminUsers() {
         <div className="bg-brand/6 border border-brand/20 rounded-xl p-4 mb-6 text-sm text-gray-700">
           New to maintaining this project? Start with the{' '}
           <a
-            href="https://github.com/kode-monki/license-manager/blob/main/README.md"
+            href="https://github.com/sil-org/license-manager/blob/main/README.md"
             target="_blank" rel="noreferrer"
             className="text-brand font-medium hover:underline"
           >
