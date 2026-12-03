@@ -210,6 +210,7 @@ begin
     into v_email, v_confirmed_at, v_display_name
   from auth.users u where u.id = v_uid;
   if v_email is null then raise exception 'signed-in account has no email address'; end if;
+  v_email := lower(v_email);
 
   -- case 1: already linked
   select profile_id into v_profile_id
@@ -221,6 +222,15 @@ begin
   -- case 2: valid link token — links this account to the token's profile
   -- regardless of email domain (the token itself is the proof). Locked so
   -- two concurrent sign-ins can't both redeem the same token.
+  --
+  -- The linked_accounts insert is itself raced: AuthContext.jsx fires
+  -- loadProfile() from both its initial getSession().then() and its
+  -- onAuthStateChange subscription for the same brand-new session, so a
+  -- first-ever sign-in with a given auth identity calls this RPC twice
+  -- concurrently with the same v_uid. Both calls agree on the same target
+  -- profile, but only one insert can win linked_accounts' supabase_user_id
+  -- primary key — on conflict + re-select lets the loser converge on the
+  -- winner's row instead of raising (see 94_resolve_profile_concurrency_fix.sql).
   if p_token is not null then
     select profile_id into v_profile_id
     from profile_link_tokens
@@ -229,8 +239,10 @@ begin
 
     if v_profile_id is not null then
       insert into linked_accounts (supabase_user_id, profile_id, email)
-      values (v_uid, v_profile_id, v_email);
+      values (v_uid, v_profile_id, v_email)
+      on conflict (supabase_user_id) do nothing;
       update profile_link_tokens set used_at = now() where token = p_token;
+      select profile_id into v_profile_id from linked_accounts where supabase_user_id = v_uid;
       return v_profile_id;
     end if;
   end if;
@@ -249,11 +261,17 @@ begin
   else
     insert into profiles (display_name, primary_email)
     values (v_display_name, v_email)
+    on conflict ((lower(primary_email))) do nothing
     returning id into v_profile_id;
+    if v_profile_id is null then
+      select id into v_profile_id from profiles where lower(primary_email) = lower(v_email);
+    end if;
   end if;
 
   insert into linked_accounts (supabase_user_id, profile_id, email)
-  values (v_uid, v_profile_id, v_email);
+  values (v_uid, v_profile_id, v_email)
+  on conflict (supabase_user_id) do nothing;
+  select profile_id into v_profile_id from linked_accounts where supabase_user_id = v_uid;
 
   return v_profile_id;
 end;

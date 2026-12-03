@@ -26,7 +26,7 @@ export default function RequireAuth({ children, role, allowServiceManager }) {
       <div className="min-h-screen flex flex-col items-center justify-center text-center px-4">
         <p className="text-gray-600 mb-4 max-w-sm">
           We couldn't load your profile. If your browser blocked a redirect, allow redirects for
-          sil.org and accounts.google.com, then try again.
+          sil.org, then try again.
         </p>
         <button onClick={refreshProfile} className="text-brand underline text-sm">Try again</button>
       </div>
