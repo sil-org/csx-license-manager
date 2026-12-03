@@ -1,15 +1,5 @@
 import { supabase } from './supabase'
 
-export async function signInWithGoogle() {
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: 'google',
-    options: {
-      redirectTo: `${window.location.origin}/auth/callback`,
-    },
-  })
-  if (error) throw error
-}
-
 // This project's own SAML provider registration (auth.sso_providers /
 // auth.saml_providers) — not Finance's (global-finance-payreq is on its own,
 // separate Supabase project). VITE_SSO_PROVIDER_ID must be set in the

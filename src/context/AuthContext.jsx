@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { resolveProfile } from '../lib/auth'
 
@@ -8,12 +8,19 @@ export function AuthProvider({ children }) {
   const [session, setSession] = useState(undefined) // undefined = loading
   const [profile, setProfile] = useState(null)
   const [authError, setAuthError] = useState(null)
+  // getSession().then() and onAuthStateChange both fire for the same new
+  // session on initial load; without this guard they'd call loadProfile
+  // for the same user concurrently and race resolve_profile()'s inserts.
+  const loadedUserId = useRef(null)
 
   async function loadProfile(user) {
+    if (loadedUserId.current === user.id) return
+    loadedUserId.current = user.id
     try {
       setProfile(await resolveProfile(user))
       setAuthError(null)
     } catch (err) {
+      loadedUserId.current = null
       setAuthError(err)
     }
   }
