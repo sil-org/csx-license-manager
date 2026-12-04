@@ -7,6 +7,7 @@ import ActionCenter from './pages/ActionCenter'
 import MyTeam from './pages/MyTeam'
 import SuiteKeyCharges from './pages/SuiteKeyCharges'
 import FAQ from './pages/FAQ'
+import DepartedStaff from './pages/DepartedStaff'
 import AdminCatalog from './pages/admin/Catalog'
 import AdminAllSubscriptions from './pages/admin/AllSubscriptions'
 import AdminAuditLog from './pages/admin/AuditLog'
@@ -49,6 +50,11 @@ export default function App() {
       {/* Not role-gated — empty unless you own at least one SuiteKey. */}
       <Route path="/suite-key-charges" element={
         <RequireAuth><SuiteKeyCharges /></RequireAuth>
+      } />
+
+      {/* Not role-gated — empty unless you're an admin or manage a license with open removals. */}
+      <Route path="/departed-staff" element={
+        <RequireAuth><DepartedStaff /></RequireAuth>
       } />
 
       <Route path="/faq" element={

@@ -1,4 +1,4 @@
-import { FileText, LayoutGrid, ShieldCheck, Users, KeyRound, Settings, HelpCircle } from 'lucide-react'
+import { FileText, LayoutGrid, ShieldCheck, Users, KeyRound, Settings, HelpCircle, UserMinus } from 'lucide-react'
 
 // Catalog's children are data-driven (the distinct categories currently in
 // the catalog), so this is a function, not a static array — call it with
@@ -14,6 +14,7 @@ export function getLinks({ categories = [] } = {}) {
     { to: '/action-center', label: 'Action Center', icon: ShieldCheck },
     { to: '/my-team', label: 'My Team', icon: Users },
     { to: '/suite-key-charges', label: 'SuiteKey Charges', icon: KeyRound },
+    { to: '/departed-staff', label: 'Departed Staff', icon: UserMinus },
     { to: '/faq', label: 'FAQ', icon: HelpCircle },
     // A single direct link now, not an expandable submenu — switching between
     // admin views happens via the horizontal AdminTabs bar each admin page

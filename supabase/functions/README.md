@@ -61,6 +61,20 @@ internally (one Resend call per recipient digest) rather than duplicating the
 Resend/email_log logic — same reasoning as every other notification path in
 this app funneling through that one function.
 
+## Departed-staff alerts
+
+`ingest-departures` accepts only `OFFBOARDING_FEED_SECRET`; `send-offboarding-alerts` accepts only
+`CRON_SECRET`. To turn it on:
+
+1. Run `supabase/pending/96` and `97` in the SQL Editor.
+2. `supabase secrets set OFFBOARDING_FEED_SECRET=...`
+3. Add `scripts/offboarding-feed.gs` to the report sheet (see its header) and run it once. The first
+   run is the backlog: every task is held for an admin to release on **Departed Staff**.
+4. Check the page, then `update offboarding_settings set alerts_enabled = true;`
+5. Run `supabase/pending/98` to schedule the daily email.
+
+A person who returns is not detected automatically: mark their task **Not needed**.
+
 ## `send-email` authentication and per-app senders
 
 `send-email` is deployed with `--no-verify-jwt`, so it authenticates callers itself (`send-email/auth.ts`):
