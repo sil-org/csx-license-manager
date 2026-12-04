@@ -45,6 +45,21 @@ alter table licenses add column if not exists hold_until_account_removed boolean
 update licenses set hold_until_account_removed = true
  where provisioning_adapter = 'cubebackup' or name ilike '%google backup%';
 
+-- A subscription ended some other way: close its task so nobody keeps being reminded.
+create or replace function close_offboarding_task()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  update offboarding_tasks set status = 'removed', completed_at = now()
+   where subscription_id = new.id and status in ('open','held');
+  return new;
+end;
+$$;
+drop trigger if exists subscriptions_close_offboarding_task on subscriptions;
+create trigger subscriptions_close_offboarding_task
+  after update of status on subscriptions
+  for each row when (new.status in ('cancelled','revoked','declined'))
+  execute function close_offboarding_task();
+
 -- ─── ingest_departures: called by the ingest-departures Edge Function ─────────
 create or replace function ingest_departures(p_rows jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
