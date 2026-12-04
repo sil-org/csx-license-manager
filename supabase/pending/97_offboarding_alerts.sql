@@ -85,8 +85,8 @@ begin
     from jsonb_array_elements(p_rows) r
     where r->>'end_date' ~ '^\d{4}-\d\d-\d\d$'
   ) x
-  -- C (no decommissioning) and blank codes are ignored.
-  where staff_id is not null and action_code in ('A','B','D','E') and end_date <= current_date;
+  -- Only A, B and D trigger anything; C, E and blank codes are ignored.
+  where staff_id is not null and action_code in ('A','B','D') and end_date <= current_date;
 
   select count(*) into v_new from _feed f
    where not exists (select 1 from departures d where d.staff_id = f.staff_id and d.end_date = f.end_date);
@@ -129,9 +129,9 @@ begin
 
   insert into offboarding_tasks (subscription_id, end_date, status, held_reason)
   select subscription_id, end_date,
-         case when hold or action_code in ('A','E') or is_backlog then 'held' else 'open' end,
+         case when hold or action_code = 'A' or is_backlog then 'held' else 'open' end,
          case when hold then 'backup'
-              when action_code in ('A','E') then 'review'
+              when action_code = 'A' then 'review'
               when is_backlog then 'backlog' end
   from _match where status = 'active'
   on conflict (subscription_id) do nothing;
