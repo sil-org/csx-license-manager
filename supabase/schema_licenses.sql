@@ -2053,6 +2053,9 @@ $$;
 -- existing return type in place — drop it first.
 drop function if exists get_finance_export(date, date);
 
+-- GTIS-sponsored subscriptions are excluded outright (pending/100) — GTIS is
+-- centrally paid for, never billed to a SuiteKey or Ministry ID, so it has
+-- nothing to reconcile against an invoice.
 create function get_finance_export(p_start_date date, p_end_date date)
 returns table(
   user_email text, license_name text, billing_label text, receiving_suite_key text, cost numeric, price_paid numeric,
@@ -2062,7 +2065,6 @@ returns table(
     s.user_email,
     l.name,
     case
-      when s.billing_type = 'gtis' then 'GTIS'
       when s.billing_type = 'ministry' then 'Ministry ID ' || s.ministry_id
       when s.billing_type = 'free' then 'Free'
       else s.suite_key
@@ -2088,8 +2090,11 @@ returns table(
     )
   from subscriptions s
   join licenses l on l.id = s.license_id
-  where s.status = 'active'
-     or (s.status = 'approved' and s.start_date >= p_start_date and s.start_date <= p_end_date)
+  where s.billing_type <> 'gtis'
+    and (
+      s.status = 'active'
+      or (s.status = 'approved' and s.start_date >= p_start_date and s.start_date <= p_end_date)
+    )
   order by s.start_date;
 $$;
 
