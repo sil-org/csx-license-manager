@@ -1,0 +1,23 @@
+-- ─── LICENSE MANAGER — DISASTER-RECOVERY RESTORE ─────────────────────────────
+-- GENERATED from the live database by .github/workflows/dr-schema-snapshot.yml.
+-- Do not edit by hand — changes are overwritten on the next snapshot. For the
+-- reasoning behind any of this, see schema.sql / schema_licenses.sql and
+-- pending/*.sql (comments don't survive the dump).
+--
+-- Restores SCHEMA ONLY (tables, functions, RLS, grants, cron jobs) onto a
+-- FRESH Supabase project. Data comes from Supabase's backups, not this file.
+-- Not safe to re-run against a database that already has the schema.
+--
+-- Run it with psql (the file is too large to paste comfortably into the SQL
+-- Editor):
+--   psql "<new project's Session pooler URI>" -v ON_ERROR_STOP=1 -f supabase/dr/restore.sql
+--
+-- Things this file does NOT restore — redo by hand on a new project:
+--   - Vault secret 'cron_secret' (the cron jobs below read it by name), and
+--     the matching CRON_SECRET Edge Function secret plus every other
+--     `supabase secrets set` value
+--   - Edge Functions themselves (deploy.yml redeploys them on push)
+--   - Auth settings: Google provider, redirect URLs, allowed domains
+--   - The project ref baked into the cron job URLs and the frontend's
+--     Supabase URL/key (Amplify env vars) and customHttp.yml's CSP
+--     connect-src — all point at the old project if it changed

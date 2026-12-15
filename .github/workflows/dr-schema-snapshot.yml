@@ -1,0 +1,81 @@
+name: DR Schema Snapshot
+
+# Keeps supabase/dr/restore.sql an exact, runnable copy of the live database's
+# schema — functions, RLS policies, grants, and pg_cron jobs — so a disaster-
+# recovery restore is one file, not schema.sql + schema_licenses.sql + however
+# many pending/*.sql migrations. Generated from prod rather than maintained by
+# hand: migrations are run manually in the SQL Editor, so the hand-folded
+# schema_licenses.sql is documentation only and has drifted before.
+#
+# Runs daily (migrations are applied outside of git, so a push alone wouldn't
+# catch them), on every push to main, and on demand. Commits only if the
+# schema actually changed. Commits carry [skip-cd] so Amplify doesn't rebuild
+# the frontend for a schema-only snapshot; pushes made with GITHUB_TOKEN don't
+# trigger other workflows, so this can't loop.
+#
+# Needs the SUPABASE_DB_URL secret: Dashboard → Connect → Session pooler URI
+# (the direct db.<ref>.supabase.co host is IPv6-only, which GitHub runners
+# can't reach), with the database password filled in.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dr-schema-snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: supabase/setup-cli@v3
+        with:
+          version: latest
+
+      - name: Dump schema
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f "$RUNNER_TEMP/schema.sql"
+
+          # pg_cron jobs are rows in cron.job, not schema, so the dump above
+          # misses them — re-emit each as an idempotent cron.schedule(). Their
+          # commands read the auth secret from Vault by name (see
+          # pending/35_schedule_reminder_crons.sql), so nothing secret lands here.
+          psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -c "
+            select format(
+              E'do \$u\$ begin perform cron.unschedule(%L); exception when others then null; end \$u\$;\nselect cron.schedule(%L, %L, %L);\n',
+              jobname, jobname, schedule, command)
+            from cron.job order by jobname" > "$RUNNER_TEMP/cron.sql"
+
+          mkdir -p supabase/dr
+          {
+            cat supabase/dr/HEADER.sql
+            echo
+            cat "$RUNNER_TEMP/schema.sql"
+            echo
+            echo '-- ─── PG_CRON JOBS ───────────────────────────────────────────────────────────'
+            cat "$RUNNER_TEMP/cron.sql"
+          } > supabase/dr/restore.sql
+
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- supabase/dr/restore.sql && git ls-files --error-unmatch supabase/dr/restore.sql >/dev/null 2>&1; then
+            echo "Schema unchanged."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add supabase/dr/restore.sql
+          git commit -m 'Update DR schema snapshot [skip-cd]'
+          git pull --rebase
+          git push

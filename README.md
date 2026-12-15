@@ -60,6 +60,11 @@ calls them. New migrations land in `supabase/pending/` as numbered `.sql`
 files (run them in order in the Supabase SQL Editor) before being folded
 into `schema_licenses.sql` as the living source of truth.
 
+For disaster recovery, don't rebuild from those — `supabase/dr/restore.sql`
+is a single runnable file dumped from the live database daily (and on every
+push) by `.github/workflows/dr-schema-snapshot.yml`. Its header lists what
+it doesn't cover (secrets, auth settings, data).
+
 ## What's not ported yet
 
 See the header comment in `supabase/schema_licenses.sql` for the full list.
