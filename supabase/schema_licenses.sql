@@ -151,11 +151,14 @@ create table if not exists group_memberships (
   primary key (group_email, member_email)
 );
 
--- Self-owned billing IDs (bypass suite-key approval entirely).
+-- Self-owned billing IDs (bypass suite-key approval entirely). ministry_id is
+-- NOT unique — the same ministry (support) account number is often shared by
+-- more than one person (e.g. spouses), each with their own email on file.
 create table if not exists ministry_ids (
   email       text primary key,
-  ministry_id text not null unique
+  ministry_id text not null
 );
+create index if not exists ministry_ids_ministry_id_idx on ministry_ids (ministry_id);
 
 -- Software catalog.
 create table if not exists licenses (
@@ -206,7 +209,11 @@ create table if not exists subscriptions (
   license_id            uuid not null references licenses(id),
   suite_key             text references suite_keys(suite_key),
   billing_type          subscription_billing_type not null default 'suite_key',
-  ministry_id           text references ministry_ids(ministry_id),
+  -- No FK into ministry_ids: that column isn't unique (see above), so
+  -- Postgres can't target it with one. request_subscription() and the
+  -- import RPCs always upsert the ministry_ids row before writing this
+  -- column, so the invariant holds procedurally instead.
+  ministry_id           text,
   start_date            date not null default current_date,
   activated_at          date,   -- when the subscription actually went active (seat provisioned) — distinct from start_date, which is the request date and drives billing/proration
   fy                    int not null,
@@ -441,6 +448,26 @@ returns boolean language sql stable security definer as $$
   select exists(select 1 from suite_keys where owner_email = current_profile_email())
 $$;
 
+-- Mirrors is_suite_key_owner(): "holds this Ministry ID" (has a ministry_ids
+-- row for it) in place of "owns this SuiteKey". Deliberately read-only —
+-- unlike a SuiteKey owner, a Ministry ID holder has no approval authority
+-- over anyone else's subscription (ministry billing skips approval entirely),
+-- so this doesn't touch revoke_subscription() or any other write RPC's
+-- authorization, just what can be read back.
+create or replace function is_ministry_id_holder(p_ministry_id text, p_email text default null)
+returns boolean language sql stable security definer as $$
+  select exists(
+    select 1 from ministry_ids mi
+    where mi.ministry_id = p_ministry_id
+      and lower(mi.email) = lower(coalesce(p_email, current_profile_email()))
+  )
+$$;
+
+create or replace function get_my_ministry_ids()
+returns setof text language sql stable security definer as $$
+  select ministry_id from ministry_ids where email = current_profile_email()
+$$;
+
 -- Direct + indirect reports of the current user, walking profiles.manager_email
 -- recursively — replicates Managers.gs's getReportEmails(). Used both by the
 -- subscriptions RLS policy below and by the My Team page to know who to query for.
@@ -538,6 +565,7 @@ create policy "subscriptions: read own or authority" on subscriptions for select
     user_email = current_profile_email()
     or is_admin()
     or (suite_key is not null and is_suite_key_owner(suite_key))
+    or (ministry_id is not null and is_ministry_id_holder(ministry_id))
     or is_service_manager_for(license_id)
     or lower(user_email) in (select get_report_emails())
     -- Lets the actor who requested a license for someone else read back the
@@ -2191,6 +2219,9 @@ $$;
 -- existing return type in place — drop it first.
 drop function if exists get_finance_export(date, date);
 
+-- GTIS-sponsored subscriptions are excluded outright (pending/100) — GTIS is
+-- centrally paid for, never billed to a SuiteKey or Ministry ID, so it has
+-- nothing to reconcile against an invoice.
 create function get_finance_export(p_start_date date, p_end_date date)
 returns table(
   user_email text, license_name text, billing_label text, receiving_suite_key text, cost numeric, price_paid numeric,
@@ -2200,7 +2231,6 @@ returns table(
     s.user_email,
     l.name,
     case
-      when s.billing_type = 'gtis' then 'GTIS'
       when s.billing_type = 'ministry' then 'Ministry ID ' || s.ministry_id
       when s.billing_type = 'free' then 'Free'
       else s.suite_key
@@ -2226,9 +2256,112 @@ returns table(
     )
   from subscriptions s
   join licenses l on l.id = s.license_id
-  where s.status = 'active'
-     or (s.status = 'approved' and s.start_date >= p_start_date and s.start_date <= p_end_date)
+  where s.billing_type <> 'gtis'
+    and (
+      s.status = 'active'
+      or (s.status = 'approved' and s.start_date >= p_start_date and s.start_date <= p_end_date)
+    )
   order by s.start_date;
+$$;
+
+-- ─── RPC: admin_active_subscription_counts ──────────────────────────────────────
+-- Admin -> All Subscriptions' "Copy subscription counts" button: a quick
+-- per-license headcount for pasting into a report, without the admin having
+-- to hand-write SQL in the Supabase SQL Editor each time they need one.
+--
+-- active_subscriptions = status = 'active' only (seat actually provisioned).
+-- in_use_subscriptions is wider: pending + approved + active, i.e. every
+-- status that represents a real claim on the license rather than one that
+-- never went anywhere (declined/revoked/cancelled) or is still stuck on a
+-- SuiteKey-ownership question (pending_sk_verification).
+create function admin_active_subscription_counts()
+returns table(license_name text, active_subscriptions bigint, in_use_subscriptions bigint)
+language plpgsql stable security definer as $$
+begin
+  if not is_admin() then raise exception 'not authorized'; end if;
+  return query
+    select
+      l.name,
+      count(s.id) filter (where s.status = 'active'),
+      count(s.id) filter (where s.status in ('pending', 'approved', 'active'))
+    from licenses l
+    left join subscriptions s on s.license_id = l.id
+    where l.active = true
+    group by l.id, l.name
+    order by 2 desc, l.name;
+end;
+$$;
+
+-- ─── RPC: get_my_spend ──────────────────────────────────────────────────────────
+-- My Subscriptions' MySpendCard: get_team_spend() (pending/88) with its `team`
+-- CTE narrowed to just the caller, so an individual with no reports and no
+-- SuiteKey of their own still gets a personal "how much am I costing SIL"
+-- total, same actual/projected split and estimated_count flag as every other
+-- get_*_spend() RPC here. NOTE: get_suite_key_spend()/get_team_spend()
+-- themselves are referenced in this file's v_rpcs grants array below but
+-- their function bodies live only in supabase/pending/ — a pre-existing gap
+-- in the fold process, not introduced here.
+create function get_my_spend(p_fiscal_year int)
+returns table(billing_type text, actual numeric, projected numeric, estimated_count int)
+language sql stable security definer as $$
+  with eligible_subs as (
+    select s.*, l.price as license_price, s.billing_type::text as billing_type_text
+    from subscriptions s
+    join licenses l on l.id = s.license_id
+    where lower(s.user_email) = lower(current_profile_email())
+      and s.billing_type in ('suite_key', 'ministry', 'gtis')
+  ),
+  actual_totals as (
+    select billing_type_text, sum(subscription_actual_fy_amount(id, p_fiscal_year)) as amount
+    from eligible_subs
+    group by billing_type_text
+  ),
+  projected_amounts as (
+    select billing_type_text,
+      sum(license_price * 1.10 * fy_boundary_months(coalesce(nullif(renewal_month, 0), 10)) / 12.0) as amount
+    from eligible_subs es
+    where es.status = 'active'
+      and es.billing_cycle = 'annual'
+      and es.renewal_reminder = true
+      and es.billing_type_text != 'gtis'
+      and es.start_date < make_date(
+            case when coalesce(nullif(es.renewal_month, 0), 10) >= 10
+                 then p_fiscal_year - 1 else p_fiscal_year end,
+            coalesce(nullif(es.renewal_month, 0), 10), 1)
+      and not exists (
+        select 1 from renewals r
+        where r.subscription_id = es.id
+          and r.fiscal_year = p_fiscal_year
+          and r.decision in ('opted_in', 'opted_out')
+      )
+    group by billing_type_text
+  ),
+  estimated as (
+    select es.billing_type_text, count(*)::int as n
+    from eligible_subs es
+    where es.price_at_signup is null
+      and es.status <> 'declined'
+      and es.billing_type_text <> 'gtis'
+      and (
+        es.billing_cycle = 'monthly'
+        or (es.billing_cycle = 'annual' and (
+              case when extract(month from es.start_date) >= 10
+                   then extract(year from es.start_date)::int + 1
+                   else extract(year from es.start_date)::int end
+            ) in (p_fiscal_year, p_fiscal_year - 1))
+      )
+      and subscription_actual_fy_amount(es.id, p_fiscal_year) > 0
+    group by es.billing_type_text
+  ),
+  categories as (
+    select unnest(array['suite_key', 'ministry', 'gtis']) as billing_type_text
+  )
+  select
+    c.billing_type_text,
+    coalesce((select amount from actual_totals att where att.billing_type_text = c.billing_type_text), 0) as actual,
+    coalesce((select amount from projected_amounts pa where pa.billing_type_text = c.billing_type_text), 0) as projected,
+    coalesce((select n from estimated e where e.billing_type_text = c.billing_type_text), 0) as estimated_count
+  from categories c;
 $$;
 
 -- ─── RPC: admin_import_subscriptions ────────────────────────────────────────────
@@ -2590,8 +2723,10 @@ begin
       v_renewal_reminder := coalesce(nullif(v_row->>'renewal_reminder', '')::boolean, v_license.renewal_reminder);
       v_price_at_signup := nullif(v_row->>'price_at_signup', '')::numeric;
 
-      -- Must precede the subscriptions insert below — subscriptions.ministry_id
-      -- has an FK into ministry_ids(ministry_id), so the row has to exist first.
+      -- No FK forces this to precede the subscriptions insert below anymore
+      -- (ministry_ids.ministry_id isn't unique — see its table def), but kept
+      -- in this order anyway so the ministry_ids row always exists by the
+      -- time anything reads it back.
       if v_ministry_id is not null then
         insert into ministry_ids (email, ministry_id) values (v_user_email, v_ministry_id)
           on conflict (email) do update set ministry_id = excluded.ministry_id;
@@ -2723,7 +2858,7 @@ $$;
 do $$
 declare
   v_rpcs text[] := array[
-    'activate_subscription', 'admin_add_area_discount', 'admin_add_department_approval',
+    'activate_subscription', 'admin_active_subscription_counts', 'admin_add_area_discount', 'admin_add_department_approval',
     'admin_confirm_sk_ownership', 'admin_import_audit_log', 'admin_import_licenses',
     'admin_import_sco_codes', 'admin_import_subscriptions', 'admin_import_subscriptions_full',
     'admin_import_team_hierarchy', 'admin_list_area_discounts', 'admin_list_areas',
@@ -2735,10 +2870,10 @@ declare
     'create_link_token', 'current_client_ip', 'deactivate_license', 'decline_renewal', 'decline_subscription',
     'deny_sk_ownership', 'fy_boundary_months',
     'get_admin_emails', 'get_area_discounted_price', 'get_finance_export', 'get_last_team_import',
-    'get_my_pending_approvals', 'get_my_pending_provisioning', 'get_my_pending_renewal_approvals',
-    'get_my_pending_sk_verifications',
-    'get_my_suite_keys', 'get_seat_provisioning_fields', 'get_suite_key_owner', 'get_suite_key_spend',
-    'get_team_spend', 'is_eligible_staff_email', 'is_manager_of', 'is_org_manager',
+    'get_my_ministry_ids', 'get_my_pending_approvals', 'get_my_pending_provisioning',
+    'get_my_pending_renewal_approvals', 'get_my_pending_sk_verifications',
+    'get_my_spend', 'get_my_suite_keys', 'get_seat_provisioning_fields', 'get_suite_key_owner', 'get_suite_key_spend',
+    'get_team_spend', 'is_eligible_staff_email', 'is_manager_of', 'is_ministry_id_holder', 'is_org_manager',
     'is_service_manager_any', 'is_suite_key_owner_any', 'opt_in_renewal', 'opt_out_renewal',
     'reactivate_license', 'request_subscription', 'require_profile_email', 'resolve_profile',
     'revoke_subscription', 'save_license', 'search_suite_keys', 'start_renewal_period',

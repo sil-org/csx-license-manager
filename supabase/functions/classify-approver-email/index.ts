@@ -48,6 +48,21 @@ Deno.serve(async (req) => {
       { headers: { Authorization: `Bearer ${accessToken}` } }
     )
     if (res.status === 404) return json({ type: 'individual' })
+    // 403 is what Google returns for an address on a domain outside this
+    // Workspace (the other SIL-affiliated staff domains) — those can't be a
+    // group here, so they're individuals. But it's also what a revoked
+    // Groups role would return for every address, so confirm the service
+    // account can still read groups at all before trusting it; otherwise
+    // fail, and the client refuses to submit rather than misfile a group as
+    // an individual nobody can confirm as.
+    if (res.status === 403) {
+      const probe = await fetch(
+        'https://admin.googleapis.com/admin/directory/v1/groups?customer=my_customer&maxResults=1',
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      )
+      if (probe.ok) return json({ type: 'individual' })
+      throw new Error(`groups.get 403, and groups.list probe failed: ${probe.status} ${await probe.text()}`)
+    }
     if (!res.ok) throw new Error(`groups.get failed: ${res.status} ${await res.text()}`)
     return json({ type: 'group' })
   } catch (err) {

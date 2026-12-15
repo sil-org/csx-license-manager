@@ -6,3 +6,5 @@ supabase/.temp/
 dist/
 deno.lock
 dev-server.log
+idp-metadata.xml
+mapping.json
