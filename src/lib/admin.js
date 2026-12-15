@@ -393,6 +393,15 @@ export async function setProfileRole({ profileId, role }) {
   if (error) throw error
 }
 
+// Backs Admin -> All Subscriptions' "Copy subscription counts" button — a
+// per-active-license headcount formatted for pasting into a report. See
+// admin_active_subscription_counts() in supabase/pending/97_active_subscription_counts_by_license.sql.
+export async function getActiveSubscriptionCounts() {
+  const { data, error } = await supabase.rpc('admin_active_subscription_counts')
+  if (error) throw error
+  return data || []
+}
+
 // Admin-only, read-only "View As" — backs Admin -> View As (src/pages/admin/ViewAs.jsx).
 // Mirrors getPendingSkVerifications/getPendingApprovals/getPendingProvisioning/
 // getPendingRenewalApprovals (src/lib/approvals.js), substituting p_target_email

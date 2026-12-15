@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronUp, ChevronDown, ChevronsUpDown, StickyNote, X, RefreshCw, XCircle, CheckCircle2, Bell, ExternalLink } from 'lucide-react'
+import { ChevronUp, ChevronDown, ChevronsUpDown, StickyNote, X, RefreshCw, XCircle, CheckCircle2, Bell, ExternalLink, Clipboard } from 'lucide-react'
 import AppLayout from '../../components/AppLayout'
 import AdminTabs from '../../components/AdminTabs'
 import { getLinks } from '../../navLinks'
 import { useAuth } from '../../context/AuthContext'
-import { getAllSubscriptions, searchSubscriptions, getLicenseOptions, getSubscriptionFyOptions } from '../../lib/admin'
+import { getAllSubscriptions, searchSubscriptions, getLicenseOptions, getSubscriptionFyOptions, getActiveSubscriptionCounts } from '../../lib/admin'
 import { activateSubscription } from '../../lib/approvals'
 import { searchSuiteKeys } from '../../lib/suiteKeys'
 import {
@@ -97,6 +97,10 @@ export default function AdminAllSubscriptions() {
   const [suiteKeySuggestions, setSuiteKeySuggestions] = useState([])
   const [showSuiteKeySuggestions, setShowSuiteKeySuggestions] = useState(false)
   const [exportingAll, setExportingAll] = useState(false)
+  const [countsReport, setCountsReport] = useState(null)
+  const [countsLoading, setCountsLoading] = useState(false)
+  const [countsError, setCountsError] = useState(null)
+  const [countsCopied, setCountsCopied] = useState(false)
 
   const hasFilter = !!(search.trim() || statusFilter || licenseFilter || fyFilter)
 
@@ -139,6 +143,44 @@ export default function AdminAllSubscriptions() {
       setError(err.message)
     } finally {
       setExportingAll(false)
+    }
+  }
+
+  // Tab-separated so the dialog's text can be pasted straight into a
+  // spreadsheet or table in a report, not just read as plain prose.
+  function formatCountsReport(rows) {
+    const header = 'License\tActive subscriptions\tIn use (pending + approved + active)'
+    const lines = rows.map(r => `${r.license_name}\t${r.active_subscriptions}\t${r.in_use_subscriptions}`)
+    return [header, ...lines].join('\n')
+  }
+
+  async function handleShowCounts() {
+    setCountsLoading(true)
+    setCountsError(null)
+    setCountsCopied(false)
+    try {
+      const rows = await getActiveSubscriptionCounts()
+      setCountsReport(formatCountsReport(rows))
+    } catch (err) {
+      setCountsError(err.message)
+      setCountsReport('')
+    } finally {
+      setCountsLoading(false)
+    }
+  }
+
+  function closeCountsDialog() {
+    setCountsReport(null)
+    setCountsError(null)
+    setCountsCopied(false)
+  }
+
+  async function handleCopyCounts() {
+    try {
+      await navigator.clipboard.writeText(countsReport || '')
+      setCountsCopied(true)
+    } catch (err) {
+      setCountsError(err.message)
     }
   }
 
@@ -541,6 +583,15 @@ export default function AdminAllSubscriptions() {
           >
             {exportingAll ? 'Exporting…' : 'Export all'}
           </button>
+          <button
+            type="button"
+            onClick={handleShowCounts}
+            disabled={countsLoading}
+            title="Active subscription counts per active catalog item, formatted for pasting into a report"
+            className="text-sm font-medium text-gray-500 border border-gray-300 rounded-lg px-4 py-2 disabled:opacity-50"
+          >
+            {countsLoading ? 'Loading…' : 'Copy subscription counts'}
+          </button>
         </div>
 
         {!hasFilter && (
@@ -848,6 +899,41 @@ export default function AdminAllSubscriptions() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {countsReport !== null && (
+        <div className="fixed inset-0 bg-black/40 overflow-y-auto z-50" onClick={closeCountsDialog}>
+          <div className="min-h-full flex items-center justify-center p-4">
+            <div onClick={e => e.stopPropagation()} className="bg-white rounded-2xl shadow-lg p-6 max-w-lg w-full my-8">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="font-display text-lg font-bold text-brand">Active subscription counts</h2>
+                <button type="button" onClick={closeCountsDialog} aria-label="Close" className="text-gray-400 hover:text-gray-600">
+                  <X size={18} />
+                </button>
+              </div>
+              {countsError && <p className="text-sil-red text-sm mb-3">{countsError}</p>}
+              <textarea
+                readOnly
+                rows={12}
+                value={countsReport}
+                onFocus={e => e.target.select()}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs font-mono"
+              />
+              <div className="flex justify-end gap-3 mt-4">
+                <button type="button" onClick={closeCountsDialog} className="text-sm font-medium text-gray-500">Close</button>
+                <button
+                  type="button"
+                  onClick={handleCopyCounts}
+                  disabled={!countsReport}
+                  className="flex items-center gap-1.5 text-sm font-medium bg-brand text-white rounded-lg px-4 py-2 hover:bg-brand-dark transition disabled:opacity-50"
+                >
+                  <Clipboard size={14} />
+                  {countsCopied ? 'Copied!' : 'Copy to clipboard'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

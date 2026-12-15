@@ -6,6 +6,7 @@ import MySubscriptions from './pages/MySubscriptions'
 import ActionCenter from './pages/ActionCenter'
 import MyTeam from './pages/MyTeam'
 import SuiteKeyCharges from './pages/SuiteKeyCharges'
+import MinistryIdCharges from './pages/MinistryIdCharges'
 import FAQ from './pages/FAQ'
 import AdminCatalog from './pages/admin/Catalog'
 import AdminAllSubscriptions from './pages/admin/AllSubscriptions'
@@ -49,6 +50,11 @@ export default function App() {
       {/* Not role-gated — empty unless you own at least one SuiteKey. */}
       <Route path="/suite-key-charges" element={
         <RequireAuth><SuiteKeyCharges /></RequireAuth>
+      } />
+
+      {/* Not role-gated — empty unless you hold at least one Ministry ID. */}
+      <Route path="/ministry-id-charges" element={
+        <RequireAuth><MinistryIdCharges /></RequireAuth>
       } />
 
       <Route path="/faq" element={

@@ -13,7 +13,7 @@ This file is the fast on-ramp — keep it short and current.
 ## 1. Get the repo running
 
 ```bash
-git clone https://github.com/kode-monki/license-manager && cd license-manager
+git clone https://github.com/sil-org/license-manager && cd license-manager
 cp .env.example .env     # fill VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, VITE_SSO_PROVIDER_ID
 npm install
 npm run dev              # http://localhost:<port from vite.config.js> (fixed, strictPort —
@@ -55,20 +55,43 @@ npm run build            # production build (what Amplify runs)
 
 ## 3. Database migration workflow
 
-- New migrations are numbered files in `supabase/pending/` (latest: `89_*`).
+- New migrations are numbered files in `supabase/pending/` (latest: `99_*`).
   They're run by hand, in order, in the Supabase SQL Editor, then folded into
-  `schema_licenses.sql`. Numbers 72, 78, 79 and 85 each have two files, and 76 is
-  absent — pick the next free number above the highest (90+).
+  `schema_licenses.sql`. Numbers 72, 78, 79, 83, 84 and 85 each have two files,
+  and 76 is absent — pick the next free number above the highest (100+).
 - Whenever you change an RPC signature, drop the old overload (an overload
   ambiguity caused issue #23).
 - All of `supabase/pending/` through 89 has been applied to production: 83 (Kate,
   2026-11-02); `84_monthly_subscription_spend` (2026-11-04); `85_block_duplicate_requests_and_cancel_on_opt_out`
   (2026-11-05); `85_annual_null_price_fallback` and 86–89 (2026-11-11). Other branches may
-  also use 84 — check them before assuming a number is free. Anything above 89 is
-  unapplied until told otherwise. (87/88: `get_suite_key_spend()` / `get_team_spend()`
-  return `estimated_count`, which drives the "Est." chip on SuiteKey Charges / My Team.
-  89: `subscriptions` BEFORE INSERT trigger raises `fy` to the FY of `start_date` if
-  lower, non-legacy rows only.)
+  also use 84 — check them before assuming a number is free. 90–95 are this branch's
+  (case-insensitive SuiteKey owner matching, admin View As, resolve_profile concurrency
+  fix) — status vs. production not reconfirmed here; verify before assuming applied.
+  `96_allow_shared_ministry_id` applied (Kate, 2026-12-07) and folded into
+  `schema_licenses.sql`: drops `ministry_ids.ministry_id`'s unique constraint (and the
+  FK it forced on `subscriptions.ministry_id`) — a ministry/support account number can
+  be shared by more than one person (e.g. spouses), which the old 1:1 constraint broke
+  with "duplicate key value violates unique constraint ministry_ids_ministry_id_key" on
+  signup. `97_active_subscription_counts_by_license` applied (Kate, 2026-12-15) and
+  folded into `schema_licenses.sql`: adds `admin_active_subscription_counts()`, backing
+  Admin -> All Subscriptions' "Copy subscription counts" button (per-active-license
+  active/in-use headcounts, formatted for pasting into a report).
+  `98_ministry_id_charges` applied (Kate, 2026-12-15) and folded into `schema_licenses.sql`:
+  adds `is_ministry_id_holder()`/`get_my_ministry_ids()` and widens subscriptions' RLS so a
+  Ministry ID holder can read every subscription charged to a Ministry ID they hold, not
+  just their own row — backs the /ministry-id-charges page (mirrors SuiteKey
+  Charges; read-only, since Ministry ID billing has no approval authority to extend).
+  `99_my_spend` applied (Kate, 2026-12-15) and folded into `schema_licenses.sql`: adds
+  `get_my_spend()` (get_team_spend() narrowed to just the caller, no reports) — backs My
+  Subscriptions' MySpendCard, so anyone (not just a SuiteKey owner or a manager) can see
+  their own total SuiteKey/Ministry ID/GTIS spend for a fiscal year. Anything above 99 is
+  unapplied until told otherwise. Note: `get_suite_key_spend()`/`get_team_spend()` are
+  still listed in `schema_licenses.sql`'s `v_rpcs` grants array but their function bodies
+  live only in `supabase/pending/` — a pre-existing gap in the fold process, not introduced
+  here. (87/88: `get_suite_key_spend()`
+  / `get_team_spend()` return `estimated_count`, which drives the "Est." chip on SuiteKey
+  Charges / My Team. 89: `subscriptions` BEFORE INSERT trigger raises `fy` to the FY of
+  `start_date` if lower, non-legacy rows only.)
 - Spend tiles (SuiteKey Charges, My Team) = `subscription_actual_fy_amount()` (annual:
   signup fragment + decided renewals; monthly: whole months billed; gtis: license
   price/12) + a projected undecided-renewal estimate (price + 10%, only once the

@@ -24,6 +24,22 @@ export async function getMySubscriptions(email) {
   return data
 }
 
+// Per-billing-type spend totals (suite_key / ministry / gtis) for the
+// caller's own subscriptions in one fiscal year — same shape as
+// getTeamSpend() in lib/team.js, just narrowed to the signed-in user
+// instead of them-plus-reports. See get_my_spend() in
+// supabase/pending/99_my_spend.sql for the actual/projected math.
+export async function getMySpend(fiscalYear) {
+  const { data, error } = await supabase.rpc('get_my_spend', { p_fiscal_year: fiscalYear })
+  if (error) throw error
+  const byType = Object.fromEntries((data || []).map(r => [r.billing_type, r]))
+  return {
+    suiteKey: byType.suite_key || { actual: 0, projected: 0, estimated_count: 0 },
+    ministry: byType.ministry || { actual: 0, projected: 0, estimated_count: 0 },
+    gtis: byType.gtis || { actual: 0, projected: 0, estimated_count: 0 },
+  }
+}
+
 // Shared re-select shape for RPCs (here and in lib/approvals.js) that need to
 // build a notification descriptor after a status-changing RPC call.
 export const SUB_EMAIL_FIELDS = 'user_email, fy, billing_cycle, billing_type, suite_key, ministry_id, license:licenses(name, price, activation_url, service_manager_emails, provisioning_email_show_name, provisioning_email_show_job_title, provisioning_email_show_department)'
@@ -65,18 +81,26 @@ export async function buildProvisioningNotifications(sub) {
 // get_my_pending_sk_verifications()/confirm_sk_ownership() accept any
 // current member of that group instead of only an exact profile-email
 // match nobody in the group could ever satisfy — see 2026-09-01's
-// operations_gslt@sil.org / alan_yam@sil.org incident. Falls back to
-// treating it as an individual on any classification failure (network
-// error, Directory API hiccup) — that's today's existing behavior, not a
-// new failure mode, just missing the group fast-path.
+// operations_gslt@sil.org / alan_yam@sil.org incident. Throws on any
+// classification failure (network error, Directory API hiccup) so the
+// request isn't submitted at all. It used to fall back to "individual",
+// which silently misfiled group addresses (finance-se-coord_nepal@sil.org,
+// 2026-10): the group got every email, but no member could ever see or
+// confirm the request. New SuiteKey owners are rare enough that "try
+// again" is a far cheaper failure than a stuck request.
 async function classifyApproverEmail(email) {
+  let data
   try {
-    const { data, error } = await supabase.functions.invoke('classify-approver-email', { body: { email } })
-    if (error) throw error
-    return data?.type === 'group'
-  } catch {
-    return false
+    const res = await supabase.functions.invoke('classify-approver-email', { body: { email } })
+    if (res.error) throw res.error
+    data = res.data
+  } catch (err) {
+    console.error('classify-approver-email failed:', err)
   }
+  if (data?.type !== 'group' && data?.type !== 'individual') {
+    throw new Error(`We couldn't check whether ${email} is a person or a Google Group, so nothing was submitted. Please try again in a minute — if it keeps happening, let an admin know.`)
+  }
+  return data.type === 'group'
 }
 
 // Returns { id, status, notify } — notify is null unless someone needs to be
