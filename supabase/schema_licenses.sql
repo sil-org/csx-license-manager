@@ -2232,7 +2232,9 @@ drop function if exists get_finance_export(date, date);
 -- GTIS-sponsored subscriptions are excluded outright (pending/100) — GTIS is
 -- centrally paid for, never billed to a SuiteKey or Ministry ID, so it has
 -- nothing to reconcile against an invoice.
-create function get_finance_export(p_start_date date, p_end_date date)
+-- p_license_ids optionally narrows the export to specific licenses (pending/102)
+-- — null or empty means "all licenses", same as before this parameter existed.
+create function get_finance_export(p_start_date date, p_end_date date, p_license_ids uuid[] default null)
 returns table(
   user_email text, license_name text, billing_label text, receiving_suite_key text, cost numeric, price_paid numeric,
   product_key text, invoice_number text, start_date date, renewed_date date, status text, notes text
@@ -2268,6 +2270,7 @@ returns table(
   join licenses l on l.id = s.license_id
   where s.billing_type <> 'gtis'
     and s.status in ('active', 'approved')
+    and (p_license_ids is null or array_length(p_license_ids, 1) is null or s.license_id = any(p_license_ids))
     and (
       (s.start_date >= p_start_date and s.start_date <= p_end_date)
       or exists (

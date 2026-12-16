@@ -55,10 +55,10 @@ npm run build            # production build (what Amplify runs)
 
 ## 3. Database migration workflow
 
-- New migrations are numbered files in `supabase/pending/` (latest: `101_*`).
+- New migrations are numbered files in `supabase/pending/` (latest: `102_*`).
   They're run by hand, in order, in the Supabase SQL Editor, then folded into
   `schema_licenses.sql`. Numbers 72, 78, 79, 83, 84 and 85 each have two files,
-  and 76 is absent — pick the next free number above the highest (102+).
+  and 76 is absent — pick the next free number above the highest (103+).
 - Whenever you change an RPC signature, drop the old overload (an overload
   ambiguity caused issue #23).
 - All of `supabase/pending/` through 89 has been applied to production: 83 (Kate,
@@ -100,7 +100,10 @@ npm run build            # production build (what Amplify runs)
   subscription years old with nothing billed in the window no longer appears — and
   prefers the recorded `price_at_signup` over the `calc_prorated_cost()` estimate for
   the `cost` column, falling back to the estimate only when `price_at_signup` is null.
-  Anything above 101 is unapplied until told otherwise. (87/88: `get_suite_key_spend()`
+  `102_finance_export_license_filter` applied (Kate, 2026-12-16) and folded into
+  `schema_licenses.sql`: adds an optional `p_license_ids` array param to
+  `get_finance_export()` backing Finance Export's license multiselect (null/empty =
+  all, unchanged default). Anything above 102 is unapplied until told otherwise. (87/88: `get_suite_key_spend()`
   / `get_team_spend()` return `estimated_count`, which drives the "Est." chip on SuiteKey
   Charges / My Team. 89: `subscriptions` BEFORE INSERT trigger raises `fy` to the FY of
   `start_date` if lower, non-legacy rows only.)
