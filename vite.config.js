@@ -14,8 +14,14 @@ export default defineConfig({
     // shell (JS/CSS/HTML), never Supabase API responses — subscription/
     // approval data going stale behind a cache is worse than the app simply
     // requiring a network connection to fetch it.
+    //
+    // registerType 'prompt' (not 'autoUpdate'): a tab left open otherwise
+    // swaps in the new service worker silently, and the user only actually
+    // sees the new version on their next full reload with no indication one
+    // is available. 'prompt' instead surfaces UpdateToast.jsx's "Refresh"
+    // button via virtual:pwa-register/react's needRefresh state.
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       manifest: {
         name: 'License Manager',
         short_name: 'License Manager',
