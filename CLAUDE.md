@@ -55,10 +55,10 @@ npm run build            # production build (what Amplify runs)
 
 ## 3. Database migration workflow
 
-- New migrations are numbered files in `supabase/pending/` (latest: `100_*`).
+- New migrations are numbered files in `supabase/pending/` (latest: `101_*`).
   They're run by hand, in order, in the Supabase SQL Editor, then folded into
   `schema_licenses.sql`. Numbers 72, 78, 79, 83, 84 and 85 each have two files,
-  and 76 is absent — pick the next free number above the highest (101+).
+  and 76 is absent — pick the next free number above the highest (102+).
 - Whenever you change an RPC signature, drop the old overload (an overload
   ambiguity caused issue #23).
 - All of `supabase/pending/` through 89 has been applied to production: 83 (Kate,
@@ -84,14 +84,23 @@ npm run build            # production build (what Amplify runs)
   `99_my_spend` applied (Kate, 2026-12-15) and folded into `schema_licenses.sql`: adds
   `get_my_spend()` (get_team_spend() narrowed to just the caller, no reports) — backs My
   Subscriptions' MySpendCard, so anyone (not just a SuiteKey owner or a manager) can see
-  their own total SuiteKey/Ministry ID/GTIS spend for a fiscal year. Note:
-  `get_suite_key_spend()`/`get_team_spend()` are still listed in `schema_licenses.sql`'s
-  `v_rpcs` grants array but their function bodies live only in `supabase/pending/` — a
-  pre-existing gap in the fold process, not introduced here. `100_finance_export_exclude_gtis`
+  their own total SuiteKey/Ministry ID/GTIS spend for a fiscal year. Note: this whole
+  actual/projected spend ledger chain (`get_suite_key_spend()`, `get_team_spend()`,
+  `subscription_actual_fy_amount()`, `calendar_month_span()`/`calendar_month_span_exact()`,
+  and `renewals.renewal_price` itself) is live in production from pending/68–73 but
+  **not folded into `schema_licenses.sql`** — a pre-existing gap, not introduced here.
+  `schema_licenses.sql`'s `renewals` table is missing `renewal_price` as a result; don't
+  assume the file's table defs are complete for this feature. `100_finance_export_exclude_gtis`
   applied (Kate, 2026-12-15) and folded into `schema_licenses.sql`: `get_finance_export()`
   now excludes `billing_type = 'gtis'` outright — GTIS is centrally paid for, never billed
-  to a SuiteKey or Ministry ID, so it had nothing to reconcile against an invoice. Anything
-  above 100 is unapplied until told otherwise. (87/88: `get_suite_key_spend()`
+  to a SuiteKey or Ministry ID, so it had nothing to reconcile against an invoice.
+  `101_finance_export_billable_in_window` applied (Kate, 2026-12-15) and folded into
+  `schema_licenses.sql`: narrows `get_finance_export()` to rows with a real billing
+  event (signup or renewal opt-in) inside the requested date range — an `active`
+  subscription years old with nothing billed in the window no longer appears — and
+  prefers the recorded `price_at_signup` over the `calc_prorated_cost()` estimate for
+  the `cost` column, falling back to the estimate only when `price_at_signup` is null.
+  Anything above 101 is unapplied until told otherwise. (87/88: `get_suite_key_spend()`
   / `get_team_spend()` return `estimated_count`, which drives the "Est." chip on SuiteKey
   Charges / My Team. 89: `subscriptions` BEFORE INSERT trigger raises `fy` to the FY of
   `start_date` if lower, non-legacy rows only.)
