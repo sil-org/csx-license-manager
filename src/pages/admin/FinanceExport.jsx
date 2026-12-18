@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import AppLayout from '../../components/AppLayout'
 import AdminTabs from '../../components/AdminTabs'
 import { getLinks } from '../../navLinks'
-import { getFinanceExport } from '../../lib/admin'
+import { getFinanceExport, getLicenseOptions } from '../../lib/admin'
 import { downloadCsv } from '../../lib/csv'
 
 function todayStr() {
@@ -11,6 +11,62 @@ function todayStr() {
 function firstOfMonthStr() {
   const d = new Date()
   return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().split('T')[0]
+}
+
+// Lets the admin include/exclude specific licenses from the export.
+// Empty selection means "all licenses" — same as before this control existed.
+function LicenseMultiSelect({ options, selected, onChange }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+
+  useEffect(() => {
+    function onClickOutside(e) {
+      if (ref.current && !ref.current.contains(e.target)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onClickOutside)
+    return () => document.removeEventListener('mousedown', onClickOutside)
+  }, [])
+
+  function toggle(id) {
+    onChange(selected.includes(id) ? selected.filter(x => x !== id) : [...selected, id])
+  }
+
+  const label = selected.length === 0
+    ? 'All licenses'
+    : selected.length === 1
+      ? options.find(o => o.id === selected[0])?.name || '1 license'
+      : `${selected.length} licenses`
+
+  return (
+    <div className="relative" ref={ref}>
+      <label className="text-sm text-gray-700 block mb-1">Licenses</label>
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        className="border border-gray-300 rounded-lg px-3 py-2 text-sm text-left bg-white min-w-[180px]"
+      >
+        {label}
+      </button>
+      {open && (
+        <div className="absolute z-10 mt-1 w-72 max-h-80 overflow-y-auto bg-white border border-gray-200 rounded-lg shadow-lg p-2">
+          <div className="flex justify-between px-2 pb-2 mb-2 border-b text-xs">
+            <button type="button" className="text-brand font-medium" onClick={() => onChange(options.map(o => o.id))}>
+              Select all
+            </button>
+            <button type="button" className="text-gray-400 font-medium" onClick={() => onChange([])}>
+              Clear
+            </button>
+          </div>
+          {options.map(o => (
+            <label key={o.id} className="flex items-center gap-2 px-2 py-1 text-sm hover:bg-gray-50 rounded cursor-pointer">
+              <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
+              {o.name}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 const CSV_HEADER = ['User', 'License', 'Billed to', 'Receiving suite key', 'Cost', 'Price paid', 'Product key', 'Invoice #', 'Started', 'Renewed', 'Status', 'Notes']
@@ -28,15 +84,21 @@ function toCsvRow(r) {
 export default function AdminFinanceExport() {
   const [from, setFrom] = useState(firstOfMonthStr())
   const [to, setTo] = useState(todayStr())
+  const [licenseOptions, setLicenseOptions] = useState([])
+  const [licenseIds, setLicenseIds] = useState([])
   const [rows, setRows] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    getLicenseOptions().then(setLicenseOptions).catch(err => setError(err.message))
+  }, [])
 
   async function handlePreview() {
     setLoading(true)
     setError(null)
     try {
-      setRows(await getFinanceExport({ from, to }))
+      setRows(await getFinanceExport({ from, to, licenseIds }))
     } catch (err) {
       setError(err.message)
     } finally {
@@ -47,7 +109,7 @@ export default function AdminFinanceExport() {
   async function handleExport() {
     setError(null)
     try {
-      const data = await getFinanceExport({ from, to })
+      const data = await getFinanceExport({ from, to, licenseIds })
       downloadCsv(CSV_HEADER, data.map(toCsvRow), `finance-export-${from}-to-${to}.csv`)
     } catch (err) {
       setError(err.message)
@@ -76,6 +138,7 @@ export default function AdminFinanceExport() {
             <input type="date" value={to} onChange={e => setTo(e.target.value)}
               className="block mt-1 border border-gray-300 rounded-lg px-3 py-2 text-sm" />
           </label>
+          <LicenseMultiSelect options={licenseOptions} selected={licenseIds} onChange={setLicenseIds} />
           <button onClick={handleExport} className="text-sm font-medium bg-brand text-white rounded-lg px-4 py-2 hover:bg-brand-dark transition">
             Export CSV
           </button>

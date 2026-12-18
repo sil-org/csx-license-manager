@@ -2195,20 +2195,30 @@ begin
 end;
 $$;
 
--- 'active' subscriptions ignore the date range entirely: start_date is the
--- original request date and never changes on renewal (opt_in_renewal() only
--- logs to renewals/flips renewal_status), so filtering active rows by range
--- would silently drop anything still billable that started outside it.
--- 'approved' rows (not yet activated) still need the range filter, or every
--- never-activated approval ever made would show up in every export forever.
+-- A row is included only if a real billing event landed inside
+-- [p_start_date, p_end_date]: the original signup (start_date), or a renewal
+-- opt-in (renewals.opt_in_date) — same two events subscription_actual_fy_amount()
+-- already treats as the only things that generate an actual charge (pending/101).
+-- Status stays limited to active/approved — declined/cancelled/revoked were
+-- never included and still aren't.
 -- renewed_date surfaces the most recent fiscal-year renewal opt-in
 -- (renewals.opt_in_date) so finance can tell a long-running active
 -- subscription apart from one still on its original term — null means it
 -- hasn't been through opt_in_renewal() yet.
--- price_paid is subscriptions.price_at_signup — the license price snapshotted
--- at request/activation time — kept separate from `cost` because `cost`
--- recalculates off the license's *current* price, which drifts from what was
--- actually charged once a license's price changes after the fact.
+-- cost prefers the actual recorded price_at_signup — what was actually
+-- charged (or hand-corrected via update_subscription_details()) — falling
+-- back to the calc_prorated_cost() estimate only when price_at_signup is
+-- null (legacy imports with no recorded price). NOTE: a row included because
+-- of a renewal event still shows price_at_signup (the *original* signup
+-- price), not that renewal's own price — renewals bill at the license's
+-- current full price (see start_renewal_period()'s comment on
+-- renewal_price), but distinguishing the two needs renewals.renewal_price,
+-- which isn't folded into this file yet (see migration workflow notes in
+-- CLAUDE.md). Revisit if finance finds a renewed-in-window row's cost
+-- misleading.
+-- price_paid is subscriptions.price_at_signup, kept as its own column
+-- alongside cost so the two can be compared when cost falls back to the
+-- estimate.
 -- product_key/invoice_number/notes surface the rest of subscriptions'
 -- purchase-details set (all edited together via update_subscription_details())
 -- so finance can see this context without cross-referencing Admin -> All
@@ -2222,7 +2232,9 @@ drop function if exists get_finance_export(date, date);
 -- GTIS-sponsored subscriptions are excluded outright (pending/100) — GTIS is
 -- centrally paid for, never billed to a SuiteKey or Ministry ID, so it has
 -- nothing to reconcile against an invoice.
-create function get_finance_export(p_start_date date, p_end_date date)
+-- p_license_ids optionally narrows the export to specific licenses (pending/102)
+-- — null or empty means "all licenses", same as before this parameter existed.
+create function get_finance_export(p_start_date date, p_end_date date, p_license_ids uuid[] default null)
 returns table(
   user_email text, license_name text, billing_label text, receiving_suite_key text, cost numeric, price_paid numeric,
   product_key text, invoice_number text, start_date date, renewed_date date, status text, notes text
@@ -2236,7 +2248,7 @@ returns table(
       else s.suite_key
     end,
     l.receiving_suite_key,
-    calc_prorated_cost(l.price, l.billing_cycle, l.renewal_month, l.pro_rated, s.start_date),
+    coalesce(s.price_at_signup, calc_prorated_cost(l.price, l.billing_cycle, l.renewal_month, l.pro_rated, s.start_date)),
     s.price_at_signup,
     s.product_key,
     s.invoice_number,
@@ -2257,9 +2269,15 @@ returns table(
   from subscriptions s
   join licenses l on l.id = s.license_id
   where s.billing_type <> 'gtis'
+    and s.status in ('active', 'approved')
+    and (p_license_ids is null or array_length(p_license_ids, 1) is null or s.license_id = any(p_license_ids))
     and (
-      s.status = 'active'
-      or (s.status = 'approved' and s.start_date >= p_start_date and s.start_date <= p_end_date)
+      (s.start_date >= p_start_date and s.start_date <= p_end_date)
+      or exists (
+        select 1 from renewals r
+        where r.subscription_id = s.id
+          and r.opt_in_date >= p_start_date and r.opt_in_date <= p_end_date
+      )
     )
   order by s.start_date;
 $$;

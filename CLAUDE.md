@@ -55,18 +55,41 @@ npm run build            # production build (what Amplify runs)
 
 ## 3. Database migration workflow
 
-- New migrations are numbered files in `supabase/pending/` (latest: `100_*`).
+- New migrations are numbered files in `supabase/pending/` (latest: `102_*`).
   They're run by hand, in order, in the Supabase SQL Editor, then folded into
   `schema_licenses.sql`. Numbers 72, 78, 79, 83, 84 and 85 each have two files,
-  and 76 is absent — pick the next free number above the highest (101+).
+  and 76 is absent — pick the next free number above the highest (103+).
 - Whenever you change an RPC signature, drop the old overload (an overload
-  ambiguity caused issue #23).
+  ambiguity caused issue #23, and again — same mechanism — migration 92, fixed
+  by 93 below). `create or replace function` only replaces a function with the
+  *exact same argument types*; adding a trailing parameter, even with a
+  default, creates a second overload and leaves the original in place. If you
+  need to widen a shared helper for a new caller, give the new signature its
+  own name instead (see 93's `admin_is_suite_key_owner()` etc.) rather than
+  overloading the one existing call sites already use.
 - All of `supabase/pending/` through 89 has been applied to production: 83 (Kate,
   2026-11-02); `84_monthly_subscription_spend` (2026-11-04); `85_block_duplicate_requests_and_cancel_on_opt_out`
   (2026-11-05); `85_annual_null_price_fallback` and 86–89 (2026-11-11). Other branches may
   also use 84 — check them before assuming a number is free. 90–95 are this branch's
   (case-insensitive SuiteKey owner matching, admin View As, resolve_profile concurrency
-  fix) — status vs. production not reconfirmed here; verify before assuming applied.
+  fix). `92_admin_view_as_action_center` was live in production (confirmed by its bug —
+  see next) but not yet reflected in `schema_licenses.sql`; 90/91/94/95 status vs.
+  production still not reconfirmed here; verify before assuming applied.
+  `93_fix_view_as_overload_ambiguity` applied (Kate, 2026-12-17), not yet folded into
+  `schema_licenses.sql`: 92 added a trailing default-valued `p_email` param to
+  `is_suite_key_owner()`/`is_suite_key_owner_any()`/`is_service_manager_for()`/
+  `can_approve_renewal_for_key()` via `create or replace`, meaning to widen them in
+  place for admin "View As" — but Postgres doesn't replace a function whose argument
+  list differs, it creates a second overload instead. Every pre-existing 1-arg call
+  site (`get_my_pending_approvals()`, `approve_subscription()`, `decline_subscription()`,
+  RLS policies, etc.) then hit `function is_suite_key_owner(text) is not unique` —
+  seen live as a white Action Center page and Approve/Decline silently doing nothing
+  (also hit SuiteKey Charges and Admin > All Subscriptions earlier the same way). 93
+  gives View As its own `admin_is_suite_key_owner()`/etc. (required target email, no
+  default) and the four `admin_pending_*_for` RPCs now call those instead, then drops
+  the stray overloads 92 created — the original helpers are untouched. General lesson
+  for next time (also in Conventions below): `create or replace` cannot widen an RPC's
+  argument list without creating a second overload; give a new signature its own name.
   `96_allow_shared_ministry_id` applied (Kate, 2026-12-07) and folded into
   `schema_licenses.sql`: drops `ministry_ids.ministry_id`'s unique constraint (and the
   FK it forced on `subscriptions.ministry_id`) — a ministry/support account number can
@@ -84,14 +107,26 @@ npm run build            # production build (what Amplify runs)
   `99_my_spend` applied (Kate, 2026-12-15) and folded into `schema_licenses.sql`: adds
   `get_my_spend()` (get_team_spend() narrowed to just the caller, no reports) — backs My
   Subscriptions' MySpendCard, so anyone (not just a SuiteKey owner or a manager) can see
-  their own total SuiteKey/Ministry ID/GTIS spend for a fiscal year. Note:
-  `get_suite_key_spend()`/`get_team_spend()` are still listed in `schema_licenses.sql`'s
-  `v_rpcs` grants array but their function bodies live only in `supabase/pending/` — a
-  pre-existing gap in the fold process, not introduced here. `100_finance_export_exclude_gtis`
+  their own total SuiteKey/Ministry ID/GTIS spend for a fiscal year. Note: this whole
+  actual/projected spend ledger chain (`get_suite_key_spend()`, `get_team_spend()`,
+  `subscription_actual_fy_amount()`, `calendar_month_span()`/`calendar_month_span_exact()`,
+  and `renewals.renewal_price` itself) is live in production from pending/68–73 but
+  **not folded into `schema_licenses.sql`** — a pre-existing gap, not introduced here.
+  `schema_licenses.sql`'s `renewals` table is missing `renewal_price` as a result; don't
+  assume the file's table defs are complete for this feature. `100_finance_export_exclude_gtis`
   applied (Kate, 2026-12-15) and folded into `schema_licenses.sql`: `get_finance_export()`
   now excludes `billing_type = 'gtis'` outright — GTIS is centrally paid for, never billed
-  to a SuiteKey or Ministry ID, so it had nothing to reconcile against an invoice. Anything
-  above 100 is unapplied until told otherwise. (87/88: `get_suite_key_spend()`
+  to a SuiteKey or Ministry ID, so it had nothing to reconcile against an invoice.
+  `101_finance_export_billable_in_window` applied (Kate, 2026-12-15) and folded into
+  `schema_licenses.sql`: narrows `get_finance_export()` to rows with a real billing
+  event (signup or renewal opt-in) inside the requested date range — an `active`
+  subscription years old with nothing billed in the window no longer appears — and
+  prefers the recorded `price_at_signup` over the `calc_prorated_cost()` estimate for
+  the `cost` column, falling back to the estimate only when `price_at_signup` is null.
+  `102_finance_export_license_filter` applied (Kate, 2026-12-16) and folded into
+  `schema_licenses.sql`: adds an optional `p_license_ids` array param to
+  `get_finance_export()` backing Finance Export's license multiselect (null/empty =
+  all, unchanged default). Anything above 102 is unapplied until told otherwise. (87/88: `get_suite_key_spend()`
   / `get_team_spend()` return `estimated_count`, which drives the "Est." chip on SuiteKey
   Charges / My Team. 89: `subscriptions` BEFORE INSERT trigger raises `fy` to the FY of
   `start_date` if lower, non-legacy rows only.)
