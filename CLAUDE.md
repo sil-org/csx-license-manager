@@ -52,6 +52,20 @@ npm run build            # production build (what Amplify runs)
 - Hosting: AWS Amplify auto-builds the frontend on push to `main`. GitHub
   Actions (`.github/workflows/deploy.yml`) only deploys Edge Functions on push
   to `main`. HSTS is being ramped in `customHttp.yml` (currently max-age 1 month).
+- `.github/workflows/dr-schema-snapshot.yml` dumps the live DB (functions, RLS,
+  grants, pg_cron jobs) to `supabase/dr/restore.sql` via `supabase db dump`
+  against the **Session pooler** connection string (`SUPABASE_DB_URL` secret) —
+  not Transaction pooler (`pg_dump` needs session-level consistency Transaction
+  mode breaks) and not the direct host (IPv6-only; GitHub runners are IPv4-only).
+  Runs on push to `main`, daily at 06:11 UTC, and on demand; commits only on
+  change, tagged `[skip-cd]` so Amplify doesn't rebuild for a schema-only commit.
+  It ran on every trigger from its introduction (546e428, ~2026-12-11) through
+  2026-12-18 with `--db-url cannot be empty` — `SUPABASE_DB_URL` was never added
+  as a repo secret, only `SUPABASE_ACCESS_TOKEN`/`SUPABASE_PROJECT_REF` existed.
+  Fixed 2026-12-18 (Kate added the secret); a manual `workflow_dispatch` run
+  confirmed it now succeeds and produced the first real `supabase/dr/restore.sql`
+  (commit `0660bc4`). If this file is ever missing/stale again, check the
+  workflow's run history first, not the SQL itself.
 
 ## 3. Database migration workflow
 
